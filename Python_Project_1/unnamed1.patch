@@ -1,0 +1,20 @@
+Index: Car.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/Car.py b/Car.py
+--- a/Car.py
++++ b/Car.py	(date 1775564538453)
+@@ -50,10 +50,9 @@
+ 
+ start_time = time.time()
+ 
+-# 已删除：拖入文件自动处理功能（功能1）
+ img_path = input("请输入图片路径：").strip().strip('"').strip("'")
+ 
+-# 图片存在检查
++# 图片检查
+ if not os.path.exists(img_path):
+     print("错误：图片不存在，请检查路径！")
+     exit()

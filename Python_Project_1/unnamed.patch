@@ -1,0 +1,132 @@
+Index: Car.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/Car.py b/Car.py
+--- a/Car.py
++++ b/Car.py	(date 1775562257855)
+@@ -1,6 +1,8 @@
+ from ultralytics import YOLO
+ import cv2
+ import hyperlpr3 as lpr3
++from PIL import Image, ImageDraw, ImageFont
++import numpy as np
+ 
+ # ===================== 加载模型 =====================
+ vehicle_model = YOLO("yolov8s.pt")
+@@ -13,21 +15,37 @@
+     "motorcycle": "摩托车"
+ }
+ 
+-# 加载支持中文的字体（标注车牌号用）
+-from PIL import Image, ImageDraw, ImageFont
+-import numpy as np
+-
+-def draw_chinese_text(img, text, position, font_size=20, color=(0, 255, 0)):
+-    """在图片上写中文（cv2不支持中文，用PIL代替）"""
++def draw_chinese_text(img, text, position, font_size=20, color=(0, 0, 0)):
+     img_pil = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+     draw = ImageDraw.Draw(img_pil)
+     try:
+-        font = ImageFont.truetype("simhei.ttf", font_size)  # Windows自带黑体
++        font = ImageFont.truetype("simhei.ttf", font_size)
+     except:
+         font = ImageFont.load_default()
+     draw.text(position, text, font=font, fill=color)
+     return cv2.cvtColor(np.array(img_pil), cv2.COLOR_RGB2BGR)
+ 
++def parse_plate(plate):
++    """兼容hyperlpr3不同版本的返回格式"""
++    print(f"  [调试] plate原始数据: {plate}")  # 调试完可删掉这行
++    text = plate[0]
++    conf = plate[1]
++    box = None
++
++    if len(plate) == 4:
++        # 格式: (text, conf, type, [x1,y1,x2,y2])
++        box = plate[3]
++    elif len(plate) == 3:
++        val = plate[2]
++        if isinstance(val, (list, tuple, np.ndarray)) and len(val) == 4:
++            # 格式: (text, conf, [x1,y1,x2,y2])
++            box = val
++        else:
++            # 格式: (text, conf, type) — 没有坐标
++            box = None
++
++    return text, conf, box
++
+ # ===================== 主流程 =====================
+ print("✅ 模型加载完成！")
+ img_path = input("请输入图片路径：").strip().strip('"').strip("'")
+@@ -38,8 +56,6 @@
+     exit()
+ 
+ results = vehicle_model(img, conf=0.4, verbose=False)
+-
+-# 用YOLO自带的绘图作为底图
+ output_img = results[0].plot()
+ 
+ print("\n" + "="*50)
+@@ -57,46 +73,40 @@
+     car_type = VEHICLE_MAP[cls]
+     vehicle_count[car_type] = vehicle_count.get(car_type, 0) + 1
+ 
+-    # 车辆坐标
+     x1, y1, x2, y2 = map(int, box.xyxy[0])
+     h_img, w_img = img.shape[:2]
+     cx1, cy1 = max(0, x1-5), max(0, y1-5)
+     cx2, cy2 = min(w_img, x2+5), min(h_img, y2+5)
+     car_img = img[cy1:cy2, cx1:cx2]
+ 
+-    # 识别车牌
+     plates = catcher(car_img)
+ 
+     if plates:
+         for plate in plates:
+-            text = plate[0]
+-            conf = plate[1]
+-            box_in_car = plate[2]  # 车牌在car_img里的坐标 [x1,y1,x2,y2]
+-
++            text, conf, box_in_car = parse_plate(plate)
+             print(f"✅ {car_type} | 车牌：{text}（置信度：{conf:.2f}）")
+             plate_list.append(text)
+ 
+-            # 把车牌坐标转换回原图坐标
+-            px1 = cx1 + int(box_in_car[0])
+-            py1 = cy1 + int(box_in_car[1])
+-            px2 = cx1 + int(box_in_car[2])
+-            py2 = cy1 + int(box_in_car[3])
++            if box_in_car is not None:
++                # 有坐标 → 精确标注车牌框
++                px1 = cx1 + int(box_in_car[0])
++                py1 = cy1 + int(box_in_car[1])
++                px2 = cx1 + int(box_in_car[2])
++                py2 = cy1 + int(box_in_car[3])
++            else:
++                # 没有坐标 → 标注在车辆框底部
++                px1, py1, px2, py2 = cx1, cy2 - 30, cx2, cy2
+ 
+-            # ✅ 画车牌框（绿色）
++            # 画车牌框
+             cv2.rectangle(output_img, (px1, py1), (px2, py2), (0, 255, 0), 2)
+ 
+-            # ✅ 画背景框让文字更清晰
++            # 画文字背景
+             label = f"{text} {conf:.2f}"
+             (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
+             cv2.rectangle(output_img, (px1, py1 - th - 8), (px1 + tw + 4, py1), (0, 255, 0), -1)
+ 
+-            # ✅ 写车牌号（如果是纯英文数字直接用cv2，否则用PIL）
+-            if all(ord(c) < 128 for c in text):
+-                cv2.putText(output_img, label, (px1 + 2, py1 - 4),
+-                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 2)
+-            else:
+-                output_img = draw_chinese_text(output_img, label, (px1 + 2, py1 - th - 4), font_size=18)
+-
++            # 写车牌号
++            output_img = draw_chinese_text(output_img, label, (px1 + 2, py1 - th - 6), font_size=18)
+     else:
+         print(f"⚠️  {car_type} | 车牌：未识别")
+ 
